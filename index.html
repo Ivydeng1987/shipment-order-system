@@ -1315,6 +1315,10 @@ function openReconModal(){
  G('group7').onchange=parties;for(let k of ['party7','from7','to7'])G(k).onchange=show;parties()
 }
 const norm71=x=>String(x??'').normalize('NFKC').toLowerCase().replace(/\s+/g,'').replace(/(\d)[x*](?=\d)/g,'$1×');
+function sunlitLegacyPICandidates(item,doc,company,groups){
+ if(item.customerOrderNo!==doc.pi||!company||norm71(company)!==norm71(doc.company))return [];
+ return groups.filter(g=>g.l.id&&norm71(item.size)&&norm71(item.name)===norm71(g.l.name)&&norm71(item.size)===norm71(g.l.size));
+}
 const ship71=(x,n)=>{let {logs,...a}=x;return {...a,stock7:x.id,originPI:x.pi,customerOrderNo:x.pi,piLineId:x.pid,source:'采购单'+(x.no||'库存')+' / '+x.batch,qty:n,price:x.cost??'',amount:'',shipLine7:uid7()}};
 async function batch71(){if(G("partnerOrder7").value.trim()||rows7().some(r=>r.x7?.partner))return alert("合作伙伴批次请单独出货，不关联自营 PI");
  try{
@@ -1333,15 +1337,23 @@ async function batch71(){if(G("partnerOrder7").value.trim()||rows7().some(r=>r.x
  G('list71').querySelectorAll('button').forEach(b=>b.onclick=()=>plan(a[b.dataset.all??b.dataset.part],b.hasAttribute('data-part')))
  }
  G('search71').oninput=find;find();
- function plan(doc,expand){
+ /* SUNLIT_TESTABLE_START */
+function sunlitShipmentHistoryNote(g){
+ if(g.historyNeedsCheck)return '历史 PI 行号待核，请人工选择';
+ return '';
+}
+/* SUNLIT_TESTABLE_END */
+function plan(doc,expand){
  if(doc.phase&&doc.phase!=='已确认'&&!confirm('该 PI 尚未确认，只建议用于准备草稿。继续？'))return;
  let pi=doc.pi,lines=doc.lines,groups=lines.map(l=>({l,done:0,held:0,pool:[],attached:[]}));
- let byID=id=>id&&groups.find(g=>g.l.id===id);
+ let byID=id=>{const a=id?groups.filter(g=>g.l.id===id):[];return a.length===1?a[0]:null};
  function match(i){if(i.partner||G("partnerOrder7").value.trim())return;
  if(i.customerOrderNo&&i.customerOrderNo!==pi||i.owner&&i.originPI!==pi)return;
  if(i.piLineId)return i.customerOrderNo===pi?byID(i.piLineId):null;
- let c=groups.filter(g=>g.l.id&&norm71(i.size)&&norm71(i.name)===norm71(g.l.name)&&norm71(i.size)===norm71(g.l.size));
- return c.length===1?c[0]:null
+ // 欠缺明确 PI 行号时，不从其他客户或无归属明细自动猜测。
+ let c=sunlitLegacyPICandidates(i,doc,G('fCustomerCompany').value.trim(),groups);
+ if(c.length!==1){c.forEach(g=>g.historyNeedsCheck=true);return null}
+ return c[0]
  }
  let unknown=0;
  for(let o of orders.filter(o=>o.orderNo!==currentOrderNo&&!o.deleted))for(let i of o.items||[]){
@@ -1349,10 +1361,10 @@ async function batch71(){if(G("partnerOrder7").value.trim()||rows7().some(r=>r.x
  let g=byID(i.piLineId);if(!g||!o.status7&&!o.dispatched||o.status7==='历史待核'){unknown++;continue}
  if(o.dispatched)g.done+=+i.qty;else if(o.status7==='待发货')g.held+=+i.qty
  }
- let left=[],lots=new Map(inv.rows.map(x=>[x.id,x])),used=new Set;
+ let left=[],lots=new Map(inv.rows.map(x=>[x.id,x])),used=new Set,unmatchedHistory=0;
  for(let i of existing){
  let g=match(i),x=lots.get(i.stock7);
- if(!g){left.push(i);if(x)used.add(x.id);continue}
+ if(!g){left.push(i);if(i.customerOrderNo===pi||i.originPI===pi)unmatchedHistory++;if(x)used.add(x.id);continue}
  g.attached.push(i);
  if(!x){g.pool.push({i,max:+i.qty,manual:true});continue}
  if(!used.has(x.id)){g.pool.push({i,max:x.free});used.add(x.id)}
@@ -1366,7 +1378,7 @@ async function batch71(){if(G("partnerOrder7").value.trim()||rows7().some(r=>r.x
  let html=groups.map((g,j)=>{
  let {l}=g;g.remain=Math.max(0,+l.qty-g.done-g.held);g.max=g.pool.reduce((s,p)=>s+p.max,0);
  let suggested=g.attached.length?g.attached.reduce((a,i)=>a+Number(i.qty),0):g.max;let n=Math.min(suggested,g.max,g.remain),can=l.id&&n>0&&!g.duplicate;
- return '<tr><td><input type="checkbox" class="sel71" '+(can?'checked':'disabled')+'></td><td>'+H([l.name,l.size].join(' · '))+'</td><td>'+H(l.qty)+'</td><td>'+g.done+' / '+g.held+'</td><td>'+g.remain+'</td><td>'+g.max+'</td><td><input class="num71" type="number" style="width:95px" min="0" step="any" value="'+(can?n:0)+'" '+(can?'':'disabled')+'></td><td>'+H(!l.id?'旧 PI 缺行号':g.duplicate?'同批重复，请先合并':!g.remain?'无需再发':!g.max?'无可用批次':g.pool.some(p=>p.manual)?'无批次，仅草稿':g.pool.map(p=>p.i.batch).join(' / '))+'</td></tr>'
+ return '<tr><td><input type="checkbox" class="sel71" '+(can?'checked':'disabled')+'></td><td>'+H([l.name,l.size].join(' · '))+'</td><td>'+H(l.qty)+'</td><td>'+g.done+' / '+g.held+'</td><td>'+g.remain+'</td><td>'+g.max+'</td><td><input class="num71" type="number" style="width:95px" min="0" step="any" value="'+(can?n:0)+'" '+(can?'':'disabled')+'></td><td>'+H(sunlitShipmentHistoryNote(g)||(!l.id?'旧 PI 缺行号':g.duplicate?'同批重复，请先合并':!g.remain?'无需再发':!g.max?'无可用批次':g.pool.some(p=>p.manual)?'无批次，仅草稿':g.pool.map(p=>p.i.batch).join(' / ')))+'</td></tr>'
  }).join('');
  box.innerHTML='<h3>'+H(pi+'　'+doc.company)+'</h3><p id="sum71"></p><details id="det71"><summary style="cursor:pointer;color:#086757;font-weight:bold">展开明细 · 分批选款 / 调数量</summary><table><thead><tr><th><input type="checkbox" id="all71" checked></th><th>品名 / 规格</th><th>订购</th><th>已发 / 预留</th><th>待发</th><th>可用</th><th>本次</th><th>批次 / 提示</th></tr></thead><tbody>'+html+'</tbody></table></details><p>优先沿用本单已选批次，再按采购记录补齐。其他 PI 及未匹配的 '+left.length+' 行保留；取消勾选会移除本 PI 对应行。</p><button id="ok71">确认关联</button><button id="back71">重选 PI</button>';
  let sel=[...box.querySelectorAll('.sel71')],nums=[...box.querySelectorAll('.num71')],all=G('all71');
@@ -1374,7 +1386,7 @@ async function batch71(){if(G("partnerOrder7").value.trim()||rows7().some(r=>r.x
  let enabled=sel.filter(s=>!s.disabled),cnt=enabled.filter(s=>s.checked).length,total=nums.reduce((a,t,j)=>a+(sel[j].checked?+t.value:0),0);
  all.checked=cnt>0&&cnt===enabled.length;all.indeterminate=cnt>0&&cnt<enabled.length;
  let missing=groups.filter((g,j)=>g.remain>0&&(!sel[j].checked||+nums[j].value<g.remain)).length;
- G('sum71').textContent='已选 '+cnt+' / '+lines.length+' 款，本次 '+total+' 件。'+(missing?missing+' 款未发齐，详见明细。':'')+(unknown?'有历史发货待核。':'');
+ G('sum71').textContent='已选 '+cnt+' / '+lines.length+' 款，本次 '+total+' 件。'+(missing?missing+' 款未发齐，详见明细。':'')+(unknown?'有历史发货待核。':'')+(unmatchedHistory?' 本单 '+unmatchedHistory+' 条历史关联不明确，已保留原行，未自动归属。':'');
  G('ok71').disabled=!cnt;G('ok71').textContent=missing?'确认分批关联':'确认整单关联'
  }
  all.onchange=()=>{sel.filter(s=>!s.disabled).forEach(s=>s.checked=all.checked);update()};
